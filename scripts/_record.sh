@@ -76,8 +76,8 @@ EPISODE_CONTROL=$(_episode_control) \
   --robot.type=vega_1p_follower \
   --robot.id=vega_1p \
   --robot.use_external_commands=true \
-  --robot.with_left_hand=false \
-  --robot.with_right_hand=false \
+  --robot.with_left_hand=true \
+  --robot.with_right_hand=true \
   --robot.max_relative_target=null \
   --robot.with_head_camera_depth=$WITH_HEAD_DEPTH \
   --robot.with_chassis=$WITH_CHASSIS \
@@ -85,8 +85,8 @@ EPISODE_CONTROL=$(_episode_control) \
   --robot.with_base_front_camera=$WITH_BASE_FRONT_CAMERA \
   --teleop.type=vega_exo_joycon \
   --teleop.id=exo \
-  --teleop.with_left_hand=false \
-  --teleop.with_right_hand=false \
+  --teleop.with_left_hand=true \
+  --teleop.with_right_hand=true \
   --teleop.with_chassis=$WITH_CHASSIS \
   --teleop.max_command_age_s=$MAX_COMMAND_AGE_S \
   --dataset.repo_id=$repo_id \
@@ -248,6 +248,13 @@ run_record_session() {
             fi
         fi
 
+        # rc 42 = lerobot-record's operator-stop sentinel (JoyCon/Esc stop). The chunk was
+        # finalized; stop means end the WHOLE session, so break instead of advancing. Checked
+        # before the generic non-zero branch so stop isn't treated as a crash.
+        if (( rc == 42 )); then
+            echo "-> Operator pressed stop; chunk $((i+1)) ($repo) finalized. Ending session."
+            break
+        fi
         if (( rc != 0 )); then
             echo "-> WARNING: chunk $((i+1)) ($repo) exited non-zero (rc=$rc)." >&2
             echo "   Earlier finalized chunks are safe. Investigate before continuing; re-run with" >&2

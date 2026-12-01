@@ -51,8 +51,11 @@ launch_sensors() {
     local base_sensors="$1"
     local nano_ssh="${NANO_USER}@${NANO_HOST}"
     local base_cmd head_cmd
-    base_cmd="ssh -t $VEGA_SSH \"source $CONDA_SH_REMOTE && conda activate dexcontrol && dexsensor launch $base_sensors\""
-    head_cmd="ssh -t $VEGA_SSH \"sshpass -p '$NANO_PWD' ssh -t $NANO_SSH_OPTS $nano_ssh 'dexsensor launch --robot $ROBOT_NAME --sensor head_camera'\""
+    # ulimit -n 65535: dexsensor's Zenoh transport exhausts the 16384 soft fd limit over long
+    # sessions (many camera/lidar sockets) -> "received corrupt message"/"Connection reset by
+    # peer". 65535 is the Jetson's existing hard cap, so no root needed. See JETSON_RECORDING.md.
+    base_cmd="ssh -t $VEGA_SSH \"ulimit -n 65535 && source $CONDA_SH_REMOTE && conda activate dexcontrol && dexsensor launch $base_sensors\""
+    head_cmd="ssh -t $VEGA_SSH \"sshpass -p '$NANO_PWD' ssh -t $NANO_SSH_OPTS $nano_ssh 'ulimit -n 65535; dexsensor launch --robot $ROBOT_NAME --sensor head_camera'\""
     echo "-> Launching sensors on the Jetson and Nano..."
     gnome-terminal --window --title="base_sensors" -- bash -c "$base_cmd; exec bash"
     gnome-terminal --window --title="head_camera" -- bash -c "$head_cmd; exec bash"

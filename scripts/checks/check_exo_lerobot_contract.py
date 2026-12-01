@@ -75,6 +75,29 @@ def main() -> int:
             return 1
         print("Keys match exactly, including order.")
 
+        # Gripper-presence check. The historical bug: both sides silently DROPPED the gripper
+        # joints (keyed left_hand/right_hand, gated by the wrong with_*_hand filter), so key
+        # PARITY still passed while no gripper data was ever recorded. Assert the gripper joints
+        # are actually present so that regression can't recur. (Keys are identical to the
+        # follower's at this point, so teleop.components is the authoritative joint source.)
+        expected_grippers = [
+            f"{j}.pos"
+            for comp in ("left_hand", "right_hand")
+            for j in teleop.components.get(comp, [])
+        ]
+        if not expected_grippers:
+            print(
+                "\nWARNING: no gripper joints declared -- grippers disabled? "
+                "Expected L_gripper_j1.pos / R_gripper_j1.pos in the action keys."
+            )
+            return 1
+        missing_grippers = [k for k in expected_grippers if k not in robot_keys]
+        if missing_grippers:
+            print(f"\nMISSING gripper joints from action keys: {missing_grippers}")
+            print("  (the exact failure that silently dropped gripper data before)")
+            return 1
+        print(f"Gripper joints present: {expected_grippers}")
+
         print(f"\nSampling for {args.seconds:g}s...")
         seen, deadline = 0, time.monotonic() + args.seconds
         last_stamp = None
