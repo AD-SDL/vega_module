@@ -382,19 +382,11 @@ fi
 # use_external_commands=true: robot_controller owns the hardware, so send_action()
 # records the exo target without issuing a competing setpoint.
 # max_relative_target=null: the clamp only shapes commands we are not sending.
-# >>> HANDS DISABLED (2026-09-22): the F5D6 hands are not detected by the
-# controller, so they are not in the follower's controllable-component map.
-# with_left_hand/with_right_hand default to True on BOTH the follower (--robot.*)
-# AND the teleoperator (--teleop.*) -- their comment says the two must mirror each
-# other. If either side still declares the hands, recording fails: the follower's
-# connect() raises ConnectionError, or the teleoperator's get_action() raises
-# DeviceNotConnectedError ("Component 'left_hand' is missing ... never been seen").
-# Turning all FOUR off drops the hand joints from the recorded feature vector so
-# recording works. NOTE: datasets recorded now have NO hand columns and are NOT
-# layout-compatible with hand-enabled episodes. TO RE-ENABLE once the hands are
-# detected again, delete all four --robot.with_*_hand=false / --teleop.with_*_hand=false
-# lines below (defaults are True) and restore ROBOT_CONFIG in lab_connect.sh.
-# See .docs/HANDS_DISABLED.md.
+# End effectors are DexGrippers (F5D6 hands retired by Dexmate; ROBOT_CONFIG=vega_1p_gripper
+# in lab_connect.sh). with_left_hand/with_right_hand must mirror between the follower
+# (--robot.*) and the teleoperator (--teleop.*); they gate the left_hand/right_hand component
+# ("hand" == the gripper; kept under that key for upstream dexcontrol/omniteleop compat). The
+# gripper joints (L_gripper_j1/R_gripper_j1) are recorded into the feature vector.
 LEROBOT_CMD="EPISODE_CONTROL=$EPISODE_CONTROL \
   EPISODE_BTN_NEXT=$EPISODE_BTN_NEXT \
   EPISODE_BTN_RERECORD=$EPISODE_BTN_RERECORD \
@@ -403,8 +395,8 @@ LEROBOT_CMD="EPISODE_CONTROL=$EPISODE_CONTROL \
   --robot.type=vega_1p_follower \
   --robot.id=vega_1p \
   --robot.use_external_commands=true \
-  --robot.with_left_hand=false \
-  --robot.with_right_hand=false \
+  --robot.with_left_hand=true \
+  --robot.with_right_hand=true \
   --robot.max_relative_target=null \
   --robot.with_head_camera_depth=$WITH_HEAD_DEPTH \
   --robot.with_chassis=$WITH_CHASSIS \
@@ -412,8 +404,8 @@ LEROBOT_CMD="EPISODE_CONTROL=$EPISODE_CONTROL \
   --robot.with_base_front_camera=$WITH_BASE_FRONT_CAMERA \
   --teleop.type=vega_exo_joycon \
   --teleop.id=exo \
-  --teleop.with_left_hand=false \
-  --teleop.with_right_hand=false \
+  --teleop.with_left_hand=true \
+  --teleop.with_right_hand=true \
   --teleop.with_chassis=$WITH_CHASSIS \
   --teleop.max_command_age_s=$MAX_COMMAND_AGE_S \
   --dataset.repo_id=$DATASET_REPO_ID \

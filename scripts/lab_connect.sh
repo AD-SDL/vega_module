@@ -26,17 +26,11 @@
 # ---- Robot connection settings ----
 export ROBOT_NAME="dm/vg4e69870ce2-1p"
 export ZENOH_CONFIG="$HOME/.dexmate/comm/zenoh/dm_vg4e69870ce2-1p.dzcfg"
-# Follower config: this robot has dexterous hands with touch sensors -> f5d6.
+# Follower config: this robot uses DexGrippers as end effectors. Dexmate retired the
+# F5D6 hands, so the gripper variant is the standard config. The gripper is registered
+# upstream under the left_hand/right_hand component (there is no left_gripper attribute),
+# gated in lerobot by --robot/--teleop.with_left_hand/with_right_hand ("hand" == gripper).
 # Override before sourcing if you need a different end-effector variant.
-#
-# >>> HANDS DISABLED (2026-09-22): the F5D6 hands are not detected by the
-# controller (query_hand_type() -> UNKNOWN), so dexcontrol disables the hand
-# components and omniteleop's robot_controller.py crashes trying to open them.
-# Using the no-hands variant (vega_1p) keeps arms/torso/head/chassis teleop and
-# recording working. TO RE-ENABLE once the hands are detected again, restore:
-#     export ROBOT_CONFIG="${ROBOT_CONFIG:-vega_1p_f5d6}"
-# and revert the with_left_hand/with_right_hand flags in launch_exo_lerobot.sh.
-# See .docs/HANDS_DISABLED.md.
 export ROBOT_CONFIG="${ROBOT_CONFIG:-vega_1p_gripper}"
 export ROBOT_IP="127.0.0.1"
 

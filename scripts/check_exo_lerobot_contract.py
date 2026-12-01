@@ -85,6 +85,28 @@ def main() -> int:
             return 1
         print("Keys match exactly, including order.")
 
+        # Gripper-presence check. The historical bug: both sides consistently DROPPED the
+        # gripper joints (keyed left_hand/right_hand, gated by the wrong with_left_hand
+        # filter), so key PARITY still passed while no gripper data was ever recorded.
+        # Assert the gripper joints are actually present so that regression can't recur.
+        expected_grippers = [
+            f"{j}.pos"
+            for comp in ("left_hand", "right_hand")
+            for j in follower.components.get(comp, [])
+        ]
+        missing_grippers = [k for k in expected_grippers if k not in robot_keys]
+        if not expected_grippers:
+            print(
+                "\nWARNING: no gripper joints declared by the follower -- grippers disabled? "
+                "Expected L_gripper_j1.pos / R_gripper_j1.pos in the action keys."
+            )
+            return 1
+        if missing_grippers:
+            print(f"\nMISSING gripper joints from action keys: {missing_grippers}")
+            print("  (the exact failure that silently dropped gripper data before)")
+            return 1
+        print(f"Gripper joints present: {expected_grippers}")
+
         # Rate check: command_rate is 20 Hz, so --dataset.fps above that just duplicates.
         print(f"\nSampling for {args.seconds:g}s...")
         seen, deadline = 0, time.monotonic() + args.seconds
