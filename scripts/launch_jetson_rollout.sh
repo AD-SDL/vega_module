@@ -16,8 +16,18 @@
 #   * Sources jetson_connect.sh (NO SSH tunnel; ROBOT_IP=127.0.0.1 is the local router).
 #   * Headless: the rollout runs in the FOREGROUND of this terminal. Ctrl-C stops it
 #     (and triggers return-to-initial if RETURN_TO_INITIAL=true). No gnome-terminal.
-#   * This policy (acleary/act_box_pickup) consumes only head_camera RGB + state + IMU,
-#     so the ONLY sensor needed is the Nano head camera. No base_camera / lidar.
+#
+# SENSORS: the follower initializes exactly the cameras its --robot.with_*_camera
+#   flags enable, and connect() GATES on each enabled sensor actually publishing
+#   (it fails with a record-flavored "recording now would write stale frames"
+#   message even though NO recorder is involved -- that check is shared follower code).
+#   So you must have every observed camera's publisher UP before the rollout starts:
+#     * head_camera          -> published by the Nano
+#     * base_front/back_camera -> published on the Jetson by the base-cameras
+#                                 dexbot-utils fork (dexsensor, dexcontrol env)
+#   Match WITH_BASE_CAMERAS / WITH_HEAD_DEPTH to the POLICY'S training features:
+#     - a head-only policy (e.g. act_box_pickup): WITH_BASE_CAMERAS=false
+#     - a base-aware policy (e.g. act_vega_pick_and_place_grippers): WITH_BASE_CAMERAS=true
 #
 # >>> SAFETY: this drives a full-size humanoid autonomously. Keep the e-stop in hand,
 #     clear the workspace, start near the episodes' initial pose, keep the step clamp
@@ -36,10 +46,14 @@
 #   DEVICE               inference device                      (default cuda)
 #   MAX_RELATIVE_TARGET  per-step joint motion clamp (SAFETY)  (default 0.1; keep small)
 #   WITH_HEAD_DEPTH      feed head depth to the policy         (default false; MUST match training)
+#   WITH_BASE_CAMERAS    policy observes base front/back cams  (default false; MUST match training)
+#   WITH_CHASSIS         policy observes/commands the chassis  (default false; MUST match training)
 #   RETURN_TO_INITIAL    glide back to startup pose on stop    (default true)
 #   DISPLAY_DATA         open a rerun viewer                   (default false; headless -> keep false)
 #   ROLLOUT_ENV          conda env to activate                 (default rollout)
 #   LAUNCH_HEAD_CAMERA   true to start the Nano head camera    (default false; see note below)
+#   LAUNCH_BASE_CAMERAS  true to start base cams on the Jetson (default = WITH_BASE_CAMERAS)
+#   DEXCONTROL_ENV       conda env that has dexsensor          (default dexcontrol)
 
 set -uo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -82,8 +96,15 @@ stop_rollout() {
     fi
 }
 
+# Base cameras / lidar are launched locally on the Jetson by dexsensor (dexcontrol
+# env). Stop them by their launch command line.
+stop_base_sensors() {
+    pkill -f 'dexsensor launch' 2>/dev/null || true
+}
+
 if [[ "${1:-}" == "stop" ]]; then
     stop_rollout
+    stop_base_sensors
     exit 0
 fi
 
@@ -96,9 +117,14 @@ DURATION="${DURATION:-0}"
 DEVICE="${DEVICE:-cuda}"
 MAX_RELATIVE_TARGET="${MAX_RELATIVE_TARGET:-0.1}"
 WITH_HEAD_DEPTH="${WITH_HEAD_DEPTH:-false}"
+WITH_BASE_CAMERAS="${WITH_BASE_CAMERAS:-false}"
+WITH_CHASSIS="${WITH_CHASSIS:-false}"
 RETURN_TO_INITIAL="${RETURN_TO_INITIAL:-true}"
 DISPLAY_DATA="${DISPLAY_DATA:-false}"
 LAUNCH_HEAD_CAMERA="${LAUNCH_HEAD_CAMERA:-false}"
+# Default: auto-launch the base cams exactly when the policy observes them.
+LAUNCH_BASE_CAMERAS="${LAUNCH_BASE_CAMERAS:-$WITH_BASE_CAMERAS}"
+DEXCONTROL_ENV="${DEXCONTROL_ENV:-dexcontrol}"
 
 JETSON_CONNECT="$SCRIPT_DIR/jetson_connect.sh"
 CONDA_SH="$HOME/miniconda3/etc/profile.d/conda.sh"
@@ -137,8 +163,8 @@ source "$JETSON_CONNECT"
 
 # --- Head camera (Nano) -------------------------------------------------------
 # The policy needs head_camera RGB + IMU, published by the Nano. Joint state is
-# on-box via dexcontrol (no sensor process needed). base_camera / lidar are NOT
-# used by this policy, so we do not launch them.
+# on-box via dexcontrol (no sensor process needed). Base cameras, when the policy
+# uses them, are handled separately below.
 if [[ "$LAUNCH_HEAD_CAMERA" == "true" ]]; then
     echo "-> Starting head camera on the Nano ($NANO_USER@$NANO_HOST) in the background..."
     if ! command -v sshpass >/dev/null 2>&1; then
@@ -162,6 +188,42 @@ else
 NOTE
 fi
 
+# --- Base cameras (Jetson-local, dexsensor) -----------------------------------
+# A base-aware policy observes base_front_camera + base_back_camera. They are
+# published ON this Jetson by the base-cameras dexbot-utils fork, via dexsensor in
+# the dexcontrol conda env. connect() will FAIL ("not delivering data") if the
+# follower enables these cameras but nothing is publishing them -- the symptom that
+# sends people here. lidar is not a follower observation, so we do not launch it.
+if [[ "$WITH_BASE_CAMERAS" == "true" && "$LAUNCH_BASE_CAMERAS" == "true" ]]; then
+    # /etc/dexmate periodically resets to 0700 root:root, silently making dexsensor
+    # see "0 sensors". 711 = traverse without listing. See dexsensor-etc-perms.
+    if [[ ! -x /etc/dexmate ]]; then
+        echo "-> ERROR: /etc/dexmate is not traversable -> dexsensor will see 0 sensors." >&2
+        echo "   Fix:  sudo chmod 711 /etc/dexmate   (recurs after dexmate updates)" >&2
+        exit 1
+    fi
+    echo "-> Starting base cameras on the Jetson (dexsensor, $DEXCONTROL_ENV env)..."
+    # ulimit -n 65535: dexsensor's Zenoh transport exhausts the 16384 soft fd limit
+    # over long sessions. 65535 is the existing hard cap (no root). See
+    # jetson-base-sensor-fd-limit memory. Runs in dexcontrol env (not the rollout env).
+    nohup bash -c "ulimit -n 65535 && source '$CONDA_SH' && conda activate '$DEXCONTROL_ENV' && \
+        exec dexsensor launch --robot '$ROBOT_NAME' \
+            --sensor base_back_camera --sensor base_front_camera" \
+        >/tmp/base_cameras.log 2>&1 &
+    echo "   base cameras launching (log: /tmp/base_cameras.log). Give them a few seconds."
+    sleep 5
+elif [[ "$WITH_BASE_CAMERAS" == "true" ]]; then
+    cat <<NOTE
+-> WITH_BASE_CAMERAS=true, LAUNCH_BASE_CAMERAS=false: assuming base cameras are
+   ALREADY publishing. If connect() fails with "base_*_camera ... not delivering
+   data", start them (dexcontrol env, separate terminal):
+     ulimit -n 65535
+     conda activate $DEXCONTROL_ENV
+     dexsensor launch --robot $ROBOT_NAME --sensor base_back_camera --sensor base_front_camera
+   (or re-run with LAUNCH_BASE_CAMERAS=true)
+NOTE
+fi
+
 stop_rollout
 
 # >>> HANDS DISABLED: F5D6 undetected; policy trained without hand columns. No
@@ -175,6 +237,9 @@ ROLLOUT_CMD=(lerobot-rollout
   --robot.with_right_hand=true
   --robot.max_relative_target="$MAX_RELATIVE_TARGET"
   --robot.with_head_camera_depth="$WITH_HEAD_DEPTH"
+  --robot.with_base_front_camera="$WITH_BASE_CAMERAS"
+  --robot.with_base_back_camera="$WITH_BASE_CAMERAS"
+  --robot.with_chassis="$WITH_CHASSIS"
   --device="$DEVICE"
   --fps="$FPS"
   --duration="$DURATION"
@@ -189,6 +254,7 @@ cat <<EOF
      device      : $DEVICE     fps: $FPS     duration: $DURATION (0 = until Ctrl-C)
      step clamp  : max_relative_target=$MAX_RELATIVE_TARGET
      head depth  : $WITH_HEAD_DEPTH  (must match the policy's training features)
+     base cams   : $WITH_BASE_CAMERAS  (launch=$LAUNCH_BASE_CAMERAS)   chassis: $WITH_CHASSIS
 
    *** SAFETY CHECK ***
      - e-stop in hand and READY
