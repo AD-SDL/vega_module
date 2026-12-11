@@ -52,9 +52,10 @@ EPISODE_TIME_S="${EPISODE_TIME_S:-60}"
 RESET_TIME_S="${RESET_TIME_S:-15}"
 FPS="${FPS:-20}"
 WITH_CHASSIS="${WITH_CHASSIS:-true}"
-WITH_BASE_BACK_CAMERA="${WITH_BASE_BACK_CAMERA:-true}"
+WITH_BASE_BACK_CAMERA="${WITH_BASE_BACK_CAMERA:-false}"
 WITH_BASE_FRONT_CAMERA="${WITH_BASE_FRONT_CAMERA:-true}"
-WITH_HEAD_DEPTH="${WITH_HEAD_DEPTH:-true}"
+WITH_RIGHT_WRIST_CAMERA="${WITH_RIGHT_WRIST_CAMERA:-true}"
+WITH_HEAD_DEPTH="${WITH_HEAD_DEPTH:-false}"
 MAX_COMMAND_AGE_S="${MAX_COMMAND_AGE_S:-2.0}"
 STREAMING_ENCODING="${STREAMING_ENCODING:-false}"
 ENCODER_THREADS="${ENCODER_THREADS:-2}"
@@ -202,8 +203,17 @@ bring_up_split_stack() {
         # message"/"Connection reset by peer" with "Hint: increase the system open file
         # limit". 65535 is the Jetson's existing hard cap, so no root needed. See
         # jetson-base-sensor-fd-limit memory.
-        local BASE_SENSOR_CMD="ssh -t $VEGA_SSH \"ulimit -n 65535 && source $CONDA_SH_REMOTE && conda activate dexcontrol && dexsensor launch --robot $ROBOT_NAME --sensor base_back_camera --sensor base_front_camera --sensor lidar_3d_front --sensor lidar_3d_back\""
-        local HEAD_SENSOR_CMD="ssh -t $VEGA_SSH \"sshpass -p '$NANO_PWD' ssh -t $NANO_SSH_OPTS $NANO_SSH 'ulimit -n 65535; dexsensor launch --robot $ROBOT_NAME --sensor head_camera'\""
+        # Camera --sensor list derived from the with_* flags so what's PUBLISHED matches
+        # what LeRobot RECORDS (enabling a cam that isn't published -> connect() fails;
+        # publishing one that isn't recorded -> wasted load). Lidars kept verbatim.
+        local BASE_CAM_SENSORS=""
+        [[ "$WITH_BASE_FRONT_CAMERA" == "true" ]] && BASE_CAM_SENSORS+=" --sensor base_front_camera"
+        [[ "$WITH_BASE_BACK_CAMERA"  == "true" ]] && BASE_CAM_SENSORS+=" --sensor base_back_camera"
+        local BASE_SENSOR_CMD="ssh -t $VEGA_SSH \"ulimit -n 65535 && source $CONDA_SH_REMOTE && conda activate dexcontrol && dexsensor launch --robot $ROBOT_NAME$BASE_CAM_SENSORS --sensor lidar_3d_front --sensor lidar_3d_back\""
+        # Nano publishes head_camera (+ right wrist when enabled -- ZED X One, GMSL port 2).
+        local NANO_SENSORS="--sensor head_camera"
+        [[ "$WITH_RIGHT_WRIST_CAMERA" == "true" ]] && NANO_SENSORS+=" --sensor right_wrist_camera"
+        local HEAD_SENSOR_CMD="ssh -t $VEGA_SSH \"sshpass -p '$NANO_PWD' ssh -t $NANO_SSH_OPTS $NANO_SSH 'ulimit -n 65535; dexsensor launch --robot $ROBOT_NAME $NANO_SENSORS'\""
         echo "-> Launching sensors on the Jetson and Nano..."
         gnome-terminal --window --title="base_sensors" -- bash -c "$BASE_SENSOR_CMD; exec bash"
         gnome-terminal --window --title="head_camera"  -- bash -c "$HEAD_SENSOR_CMD; exec bash"
@@ -251,6 +261,7 @@ EPISODE_CONTROL=$EPISODE_CONTROL \
   --robot.with_chassis=$WITH_CHASSIS \
   --robot.with_base_back_camera=$WITH_BASE_BACK_CAMERA \
   --robot.with_base_front_camera=$WITH_BASE_FRONT_CAMERA \
+  --robot.with_right_wrist_camera=$WITH_RIGHT_WRIST_CAMERA \
   --teleop.type=vega_exo_joycon \
   --teleop.id=exo \
   --teleop.with_left_hand=true \

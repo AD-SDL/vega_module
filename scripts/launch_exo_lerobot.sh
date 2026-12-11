@@ -45,8 +45,10 @@
 #   LAUNCH_TELEMETRY_VIEWER   true to open the viewer      (default false)
 #   WITH_CHASSIS              record mobile base action+   (default true; set on both
 #                             proprio                       --robot and --teleop)
-#   WITH_BASE_BACK_CAMERA     record base_back_camera      (default true)
+#   WITH_RIGHT_WRIST_CAMERA   record right_wrist_camera    (default true; ZED X One, Nano)
 #   WITH_BASE_FRONT_CAMERA    record base_front_camera     (default true)
+#   WITH_BASE_BACK_CAMERA     record base_back_camera      (default false)
+#   WITH_HEAD_DEPTH           record head depth stream     (default false; heavy encoder)
 #   EPISODE_CONTROL           tty (keyboard) or joycon     (default tty)
 #   EPISODE_BTN_NEXT          joycon btn -> next episode   (default left_right)
 #   EPISODE_BTN_RERECORD      joycon btn -> re-record      (default left_left)
@@ -209,7 +211,7 @@ NUM_IMAGE_WRITER_PROCS="${NUM_IMAGE_WRITER_PROCS:-4}"
 # do NOT go back to libsvtav1 on this box.
 RGB_VCODEC="${RGB_VCODEC:-h264}"
 
-# Head depth is captured by the follower (with_head_camera_depth defaults True) and
+# Head depth (with_head_camera_depth; now defaults False for the wrist-cam dataset) is
 # encoded LOSSLESS x265 (~32 Mbit/s) -- by far the heaviest encoder. When it can't
 # keep up its queue fills and the record loop blocks on the enqueue, which is what
 # makes the loop Hz sawtooth between ~2 and ~19 Hz ("Encoder queue full for
@@ -217,7 +219,7 @@ RGB_VCODEC="${RGB_VCODEC:-h264}"
 # stream entirely and hold a steady 20 Hz -- do that when the dataset does not need
 # depth. NOTE: this is the LeRobot follower's flag; omniteleop's own head_left_depth
 # toggle governs only omniteleop's MCAP recorder, not lerobot-record.
-WITH_HEAD_DEPTH="${WITH_HEAD_DEPTH:-true}"
+WITH_HEAD_DEPTH="${WITH_HEAD_DEPTH:-false}"
 
 # Mobile-base recording (this script's purpose). WITH_CHASSIS records the base action
 # (base.vx/vy/wz from the teleop) + chassis proprio (steer angles + wheel velocities) in
@@ -227,8 +229,13 @@ WITH_HEAD_DEPTH="${WITH_HEAD_DEPTH:-true}"
 # of these false to fall back toward the stationary schema. NOTE: enabling/disabling any of
 # them changes the recorded feature vector -- do not mix runs into one dataset.
 WITH_CHASSIS="${WITH_CHASSIS:-true}"
-WITH_BASE_BACK_CAMERA="${WITH_BASE_BACK_CAMERA:-true}"
+WITH_BASE_BACK_CAMERA="${WITH_BASE_BACK_CAMERA:-false}"
 WITH_BASE_FRONT_CAMERA="${WITH_BASE_FRONT_CAMERA:-true}"
+
+# Right wrist camera (ZED X One on the arm, published by the Nano alongside head_camera,
+# GMSL port 2, SVGA 960x600). Enabling records observation.images.right_wrist_camera AND
+# adds it to the Nano dexsensor --sensor launch. Changes the feature vector -> new dataset.
+WITH_RIGHT_WRIST_CAMERA="${WITH_RIGHT_WRIST_CAMERA:-true}"
 
 # Episode control backend. "tty" is lerobot's keyboard listener (arrows/n/r/q in the
 # recorder window). "joycon" drives the same next/re-record/stop actions from the exo
@@ -323,12 +330,23 @@ if [[ "$LAUNCH_SENSORS" == "true" && "$RECORD_ONLY" != "true" ]]; then
     # the 16384 soft limit over long sessions ("received corrupt message"/"Connection
     # reset by peer" + "Hint: increase the system open file limit"). 65535 is the Jetson's
     # existing hard cap, so no root needed. See jetson-base-sensor-fd-limit memory.
-    BASE_SENSOR_CMD="ssh -t $VEGA_SSH \"ulimit -n 65535 && source ~/miniconda3/etc/profile.d/conda.sh && conda activate dexcontrol && dexsensor launch --robot $ROBOT_NAME --sensor base_back_camera --sensor base_front_camera --sensor lidar_3d_front --sensor lidar_3d_back\""
+    # Camera --sensor list derived from the with_* flags so what the Nano/Jetson PUBLISH
+    # matches what LeRobot RECORDS: enabling a cam that isn't published -> connect() fails
+    # ("not delivering data"); publishing one that isn't recorded -> wasted load. Lidars are
+    # not follower observations, so they're kept verbatim.
+    BASE_CAM_SENSORS=""
+    [[ "$WITH_BASE_FRONT_CAMERA" == "true" ]] && BASE_CAM_SENSORS+=" --sensor base_front_camera"
+    [[ "$WITH_BASE_BACK_CAMERA"  == "true" ]] && BASE_CAM_SENSORS+=" --sensor base_back_camera"
+    BASE_SENSOR_CMD="ssh -t $VEGA_SSH \"ulimit -n 65535 && source ~/miniconda3/etc/profile.d/conda.sh && conda activate dexcontrol && dexsensor launch --robot $ROBOT_NAME$BASE_CAM_SENSORS --sensor lidar_3d_front --sensor lidar_3d_back\""
     # Head camera is on the Nano, reached via the Jetson. The Nano has no
     # ROBOT_NAME env, so dexsensor would publish under the "default" namespace and
     # the follower (which subscribes under $ROBOT_NAME) never sees it; --robot
     # forces the right namespace.
-    HEAD_SENSOR_CMD="ssh -t $VEGA_SSH \"sshpass -p '$NANO_PWD' ssh -t $NANO_SSH_OPTS $NANO_SSH 'ulimit -n 65535; dexsensor launch --robot $ROBOT_NAME --sensor head_camera'\""
+    # Nano publishes head_camera (+ right wrist, when enabled -- ZED X One on GMSL port 2,
+    # same host as the head cam).
+    NANO_SENSORS="--sensor head_camera"
+    [[ "$WITH_RIGHT_WRIST_CAMERA" == "true" ]] && NANO_SENSORS+=" --sensor right_wrist_camera"
+    HEAD_SENSOR_CMD="ssh -t $VEGA_SSH \"sshpass -p '$NANO_PWD' ssh -t $NANO_SSH_OPTS $NANO_SSH 'ulimit -n 65535; dexsensor launch --robot $ROBOT_NAME $NANO_SENSORS'\""
 
     echo "-> Launching sensors on the Jetson and Nano..."
     gnome-terminal --window --title="base_sensors" -- bash -c "$BASE_SENSOR_CMD; exec bash"
@@ -402,6 +420,7 @@ LEROBOT_CMD="EPISODE_CONTROL=$EPISODE_CONTROL \
   --robot.with_chassis=$WITH_CHASSIS \
   --robot.with_base_back_camera=$WITH_BASE_BACK_CAMERA \
   --robot.with_base_front_camera=$WITH_BASE_FRONT_CAMERA \
+  --robot.with_right_wrist_camera=$WITH_RIGHT_WRIST_CAMERA \
   --teleop.type=vega_exo_joycon \
   --teleop.id=exo \
   --teleop.with_left_hand=true \
